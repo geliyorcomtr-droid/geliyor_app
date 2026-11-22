@@ -34,6 +34,7 @@ class _EasyOrderScreenState extends State<EasyOrderScreen> {
     _items = OrderStore.instance.lastOrderItems
         .map(
           (item) => _EasyOrderItem(
+            id: item.id,
             title: item.title,
             subtitle: item.subtitle,
             weight: item.weight,
@@ -41,7 +42,8 @@ class _EasyOrderScreenState extends State<EasyOrderScreen> {
             price: item.price,
             oldPrice: item.oldPrice,
             imagePath: item.imagePath,
-            quantity: item.quantity,
+            quantity: item.quantity < 1 ? 1 : item.quantity,
+            brand: item.brand,
           ),
         )
         .toList();
@@ -337,36 +339,43 @@ class _EasyOrderScreenState extends State<EasyOrderScreen> {
     );
   }
 
+  void _openConfirm() {
+    if (_items.isEmpty) return;
+    // Sipariş kaydı CartStore'dan yazılır; ekranda görünen adetler sepete
+    // aktarılmazsa eski sepet adedi siparişe gider (1 seçilip 2 yazılma).
+    CartStore.instance.replaceWith([
+      for (final item in _items)
+        CartItem(
+          id: item.id.trim().isNotEmpty
+              ? item.id
+              : '${item.title}-${item.weight}',
+          imagePath: item.imagePath,
+          title: item.title,
+          unitPrice: item.price,
+          oldPrice: item.oldPrice,
+          discountPercent: item.oldPrice > item.price && item.oldPrice > 0
+              ? (((item.oldPrice - item.price) / item.oldPrice) * 100).round()
+              : 0,
+          weight: item.weight,
+          brand: item.brand,
+          quantity: item.quantity < 1 ? 1 : item.quantity,
+        ),
+    ]);
+    final cart = CartStore.instance;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => OrderConfirmScreen(
+          cartTotal: cart.cartTotal,
+          itemCount: cart.totalQuantity,
+          saveCartAsLastOrder: true,
+        ),
+      ),
+    );
+  }
+
   Widget _buildConfirmButton() {
     return AppPressableButton.outline(
-      onTap: _items.isEmpty
-          ? null
-          : () {
-              OrderStore.instance.setLastOrder(
-                items: _items
-                    .map(
-                      (item) => LastOrderItem(
-                        id: '${item.title}-${item.weight}',
-                        title: item.title,
-                        subtitle: item.subtitle,
-                        weight: item.weight,
-                        price: item.price,
-                        oldPrice: item.oldPrice,
-                        imagePath: item.imagePath,
-                        quantity: item.quantity,
-                      ),
-                    )
-                    .toList(),
-              );
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => OrderConfirmScreen(
-                    cartTotal: _subtotal,
-                    itemCount: _items.fold(0, (s, i) => s + i.quantity),
-                  ),
-                ),
-              );
-            },
+      onTap: _items.isEmpty ? null : _openConfirm,
       accent: AppColors.success,
       width: double.infinity,
       height: 52,
@@ -408,6 +417,7 @@ class _EasyOrderScreenState extends State<EasyOrderScreen> {
 
 class _EasyOrderItem {
   _EasyOrderItem({
+    this.id = '',
     required this.title,
     required this.subtitle,
     required this.weight,
@@ -416,8 +426,10 @@ class _EasyOrderItem {
     required this.oldPrice,
     required this.imagePath,
     this.quantity = 1,
+    this.brand = '',
   });
 
+  final String id;
   final String title;
   final String subtitle;
   final String weight;
@@ -425,5 +437,6 @@ class _EasyOrderItem {
   final double price;
   final double oldPrice;
   final String imagePath;
+  final String brand;
   int quantity;
 }

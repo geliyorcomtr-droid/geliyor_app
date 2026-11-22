@@ -152,10 +152,31 @@ class CartStore extends ChangeNotifier {
       if (guest.id.isEmpty || !_isUploadedProduct(guest)) continue;
       final index = _items.indexWhere((item) => item.id == guest.id);
       if (index >= 0) {
-        _items[index].quantity += guest.quantity;
-        changed = true;
+        // Aynı ürün hem sunucuda hem misafir sepetteyse toplama;
+        // yoksa 1+1=2 olur. Daha yüksek adedi koru.
+        final next = guest.quantity > _items[index].quantity
+            ? guest.quantity
+            : _items[index].quantity;
+        if (next != _items[index].quantity) {
+          _items[index].quantity = next;
+          changed = true;
+        }
       } else {
-        _items.add(guest);
+        _items.add(
+          CartItem(
+            id: guest.id,
+            imagePath: guest.imagePath,
+            title: guest.title,
+            unitPrice: guest.unitPrice,
+            oldPrice: guest.oldPrice,
+            discountPercent: guest.discountPercent,
+            weight: guest.weight,
+            brand: guest.brand,
+            skt: guest.skt,
+            barcode: guest.barcode,
+            quantity: guest.quantity < 1 ? 1 : guest.quantity,
+          ),
+        );
         changed = true;
       }
     }
@@ -200,11 +221,13 @@ class CartStore extends ChangeNotifier {
     String? brand,
     String skt = '',
     String barcode = '',
+    int quantity = 1,
   }) {
+    final addQty = quantity < 1 ? 1 : quantity;
     _touch();
     final existing = _items.where((e) => e.id == id);
     if (existing.isNotEmpty) {
-      existing.first.quantity++;
+      existing.first.quantity += addQty;
     } else {
       final discount = discountPercent > 0
           ? discountPercent
@@ -223,9 +246,24 @@ class CartStore extends ChangeNotifier {
           brand: brand,
           skt: skt,
           barcode: barcode,
+          quantity: addQty,
         ),
       );
     }
+    notifyListeners();
+    _schedulePersist();
+  }
+
+  /// Sepeti verilen satırlarla değiştirir (Kolay Sipariş → onay).
+  void replaceWith(List<CartItem> items) {
+    _touch();
+    _items
+      ..clear()
+      ..addAll(
+        items.where(
+          (item) => item.id.isNotEmpty && _isUploadedProduct(item),
+        ),
+      );
     notifyListeners();
     _schedulePersist();
   }

@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <!-- ACCESS_WIFI_STATE varsayılan olarak Wi-Fi'yi zorunlu sayar; mobil veriyle de çalışsın. -->
+    <uses-feature android:name="android.hardware.wifi" android:required="false"/>
     <application
         android:label="geliyor.tr"
         android:name="${applicationName}"

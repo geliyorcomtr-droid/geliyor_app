@@ -755,18 +755,18 @@ class _PetMarketScreenState extends State<PetMarketScreen> {
     double oldPrice,
     int quantity,
   ) {
-    for (int q = 0; q < quantity; q++) {
-      CartStore.instance.addItem(
-        id: '${product.id}-$weight',
-        imagePath: product.imagePath,
-        title: product.title,
-        unitPrice: price,
-        oldPrice: oldPrice,
-        weight: weight,
-        brand: product.brand,
-        skt: product.skt,
-      );
-    }
+    CartStore.instance.addItem(
+      id: '${product.id}-$weight',
+      imagePath: product.imagePath,
+      title: product.title,
+      unitPrice: price,
+      oldPrice: oldPrice,
+      weight: weight,
+      brand: product.brand,
+      skt: product.skt,
+      barcode: product.barcode,
+      quantity: quantity < 1 ? 1 : quantity,
+    );
     _showAddedToCartDialog(product.title);
   }
 

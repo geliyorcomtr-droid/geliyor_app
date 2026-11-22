@@ -980,6 +980,10 @@ class _CampaignGiftArt extends StatelessWidget {
                     height: double.infinity,
                     alignment: Alignment.center,
                     filterQuality: FilterQuality.high,
+                    // 1024 px illüstrasyon. Ürün kodu ~160 px’ten açılıyor;
+                    // kutu buna gerilince yazı bulanık kalıyor.
+                    cacheWidth: bannerCachePx,
+                    maxDecodePx: bannerCachePx,
                   ),
           ),
         ),

@@ -982,16 +982,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (order.lines.isEmpty) return;
 
     for (final line in order.lines) {
-      for (var i = 0; i < line.quantity; i++) {
-        CartStore.instance.addItem(
-          id: line.id,
-          imagePath: line.imagePath,
-          title: line.title,
-          unitPrice: line.unitPrice,
-          oldPrice: line.oldPrice,
-          weight: line.weight,
-        );
-      }
+      CartStore.instance.addItem(
+        id: line.id,
+        imagePath: line.imagePath,
+        title: line.title,
+        unitPrice: line.unitPrice,
+        oldPrice: line.oldPrice,
+        weight: line.weight,
+        quantity: line.quantity < 1 ? 1 : line.quantity,
+      );
     }
 
     final subtitle = order.lines.length == 1

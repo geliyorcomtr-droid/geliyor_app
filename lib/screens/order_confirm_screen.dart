@@ -41,6 +41,17 @@ class OrderConfirmScreen extends StatefulWidget {
 class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
   String selectedDeliveryTime = 'Sabah';
   String selectedPayment = 'Kapıda Nakit';
+  bool _submitting = false;
+
+  double get _cartTotal {
+    final live = CartStore.instance.cartTotal;
+    return live > 0 ? live : widget.cartTotal;
+  }
+
+  int get _itemCount {
+    final live = CartStore.instance.totalQuantity;
+    return live > 0 ? live : widget.itemCount;
+  }
 
   @override
   void initState() {
@@ -48,6 +59,7 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
     AddressStore.instance.addListener(_onChanged);
     CouponStore.instance.addListener(_onChanged);
     CourierFeeRepository.instance.addListener(_onChanged);
+    CartStore.instance.addListener(_onChanged);
     CouponStore.instance.ensureLoaded();
     unawaited(CouponStore.instance.refreshUsed());
     if (AuthStore.instance.uid != null &&
@@ -61,6 +73,7 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
     AddressStore.instance.removeListener(_onChanged);
     CouponStore.instance.removeListener(_onChanged);
     CourierFeeRepository.instance.removeListener(_onChanged);
+    CartStore.instance.removeListener(_onChanged);
     super.dispose();
   }
 
@@ -77,6 +90,17 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
   }
 
   Future<void> _submitOrder(String deliveryTime) async {
+    if (_submitting) return;
+    if (CartStore.instance.items.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sepetiniz boş. Ürün ekleyip tekrar deneyin.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     if (!AddressStore.instance.hasDeliveryAddress) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -114,6 +138,9 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
       return;
     }
 
+    setState(() => _submitting = true);
+    final placedSubtotal = CartStore.instance.cartTotal;
+    final placedCount = CartStore.instance.totalQuantity;
     try {
       final id = await OrderRepository.instance.placeCurrentCart(
         paymentMethod: selectedPayment,
@@ -121,6 +148,7 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
       );
       if (id == null) {
         if (!mounted) return;
+        setState(() => _submitting = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
@@ -133,9 +161,9 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
       }
       OrderStore.instance.saveLastOrderFromCart(orderId: id);
       final coupon = CouponStore.instance.selected;
-      final couponDiscount = CouponStore.instance.discountFor(widget.cartTotal);
+      final couponDiscount = CouponStore.instance.discountFor(placedSubtotal);
       final subscriptionDiscount = SubscriptionDiscount.amountFor(
-        widget.cartTotal,
+        placedSubtotal,
       );
       await CouponStore.instance.onOrderPlaced();
       CartStore.instance.clear();
@@ -143,8 +171,8 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => OrderSuccessScreen(
-            cartTotal: widget.cartTotal,
-            itemCount: widget.itemCount,
+            cartTotal: placedSubtotal,
+            itemCount: placedCount,
             deliverySlot: selectedDeliveryTime,
             deliveryTime: deliveryTime,
             paymentMethod: selectedPayment,
@@ -157,6 +185,7 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
       );
     } on StateError catch (error) {
       if (!mounted) return;
+      setState(() => _submitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(error.message),
@@ -165,6 +194,7 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
       );
     } catch (_) {
       if (!mounted) return;
+      setState(() => _submitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Sipariş gönderilemedi. Lütfen tekrar deneyin.'),
@@ -189,19 +219,19 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
   Widget build(BuildContext context) {
     final coupons = CouponStore.instance;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      coupons.syncWelcome(widget.cartTotal);
+      coupons.syncWelcome(_cartTotal);
     });
-    final courierFee = CourierFee.forSubtotal(widget.cartTotal);
-    final couponDiscount = coupons.discountFor(widget.cartTotal);
+    final courierFee = CourierFee.forSubtotal(_cartTotal);
+    final couponDiscount = coupons.discountFor(_cartTotal);
     final subscriptionDiscount = SubscriptionDiscount.amountFor(
-      widget.cartTotal,
+      _cartTotal,
     );
     final payableTotal = SubscriptionDiscount.payable(
-      subtotal: widget.cartTotal,
+      subtotal: _cartTotal,
       couponDiscount: couponDiscount,
       courierFee: courierFee,
     );
-    final productText = '${_formatPrice(widget.cartTotal)} TL';
+    final productText = '${_formatPrice(_cartTotal)} TL';
     final payableText = '${_formatPrice(payableTotal)} TL';
     final courierText = courierFee > 0
         ? '${_formatPrice(courierFee)} TL'
@@ -239,7 +269,7 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
               const SizedBox(height: 10),
               _buildCompleteButton(payableText),
               const SizedBox(height: 8),
-              _buildTrustBadges(CourierFee.isFree(widget.cartTotal)),
+              _buildTrustBadges(CourierFee.isFree(_cartTotal)),
             ],
           ),
         ),
@@ -323,7 +353,7 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${widget.itemCount} ürün hazır',
+                  '${_itemCount} ürün hazır',
                   style: const TextStyle(
                     color: AppColors.text,
                     fontSize: 14,
@@ -593,7 +623,7 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
         _sectionHeader('4', 'Kupon'),
         const SizedBox(height: 8),
         GestureDetector(
-          onTap: () => CouponSheet.show(context, subtotal: widget.cartTotal),
+          onTap: () => CouponSheet.show(context, subtotal: _cartTotal),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
@@ -820,7 +850,7 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
           decoration: _cardDecoration(),
           child: Column(
             children: [
-              _summaryRow('${widget.itemCount} ürün', productText),
+              _summaryRow('${_itemCount} ürün', productText),
               if (couponDiscount > 0) ...[
                 const SizedBox(height: 6),
                 _summaryRow(
@@ -907,9 +937,12 @@ class _OrderConfirmScreenState extends State<OrderConfirmScreen> {
         : '19:00 - 22:00';
 
     return AppPressableButton.primary(
-      onTap: () {
-        unawaited(_submitOrder(deliveryTime));
-      },
+      onTap: _submitting
+          ? null
+          : () {
+              unawaited(_submitOrder(deliveryTime));
+            },
+      enabled: !_submitting,
       width: double.infinity,
       height: 52,
       padding: const EdgeInsets.symmetric(horizontal: 14),

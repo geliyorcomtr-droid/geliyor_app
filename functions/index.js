@@ -216,82 +216,6 @@ async function sendNetgsmSms({phone, message, kind, docPath}) {
   return {ok: true, jobid: parsed.jobid || "", code: String(code)};
 }
 
-/** Login codes use NetGSM's OTP channel so they are not held in the bulk queue. */
-async function sendNetgsmOtp({phone, message, docPath}) {
-  const gsmno = normalizePhone(phone);
-  if (!gsmno) {
-    return {ok: false, error: "invalid-phone"};
-  }
-
-  let usercode = "";
-  let password = "";
-  let msgheader = "";
-  try {
-    usercode = String(netgsmUser.value() || "").trim();
-    password = String(netgsmPass.value() || "").trim();
-    msgheader = String(netgsmHeader.value() || "").trim();
-  } catch (error) {
-    logger.error("OTP skipped: NetGSM secret unavailable", {error: String(error)});
-    return {ok: false, error: "missing-credentials"};
-  }
-  if (!usercode || !password || !msgheader) {
-    return {ok: false, error: "missing-credentials"};
-  }
-
-  const payload = JSON.stringify({
-    msgheader,
-    msg: String(message || "").slice(0, 150),
-    no: gsmno,
-  });
-  const headers = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-    Authorization:
-      "Basic " + Buffer.from(`${usercode}:${password}`).toString("base64"),
-  };
-
-  let response;
-  let raw;
-  try {
-    response = await fetch("https://api.netgsm.com.tr/sms/rest/v2/otp", {
-      method: "POST",
-      headers,
-      body: payload,
-      signal: AbortSignal.timeout(15000),
-    });
-    raw = await response.text();
-  } catch (error) {
-    logger.error("NetGSM OTP fetch failed", {docPath, gsmno, error: String(error)});
-    return {ok: false, error: "netgsm-unreachable"};
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (_) {
-    parsed = {code: String(response.status), description: raw};
-  }
-  const code = String(parsed.code ?? parsed.status ?? "").trim();
-  const jobid = String(parsed.jobid || parsed.jobId || "");
-  if (!response.ok || !isSuccessCode(code)) {
-    logger.error("NetGSM OTP failed", {
-      docPath,
-      gsmno,
-      code,
-      description: parsed.description,
-      raw,
-    });
-    return {
-      ok: false,
-      error: String(parsed.description || code || "otp-failed"),
-      code,
-    };
-  }
-
-  logger.info("NetGSM OTP sent", {docPath, gsmno, jobid, code});
-  return {ok: true, jobid, code};
-}
-
 async function markSms(docRef, fields) {
   await docRef.set(
       {
@@ -1623,24 +1547,15 @@ exports.sendLoginCode = onCall(callOpts(), async (request) => {
   const code = String(Math.floor(100000 + Math.random() * 900000));
   const templates = await loadTemplates();
   const message = fillTemplate(templates.otp, {code});
-  let result = await sendNetgsmOtp({
+  // OTP paketi normal SMS kredisinden ayrıdır. Paket boşken NetGSM,
+  // koda ek olarak müşteriye "krediniz yetersiz" SMS'i gönderir.
+  // Giriş kodu bu yüzden doğrudan mevcut SMS kredisiyle gider.
+  const result = await sendNetgsmSms({
     phone: gsmno,
     message,
+    kind: "otp",
     docPath: ref.path,
   });
-  if (!result.ok) {
-    logger.warn("OTP channel failed, falling back to bulk SMS", {
-      gsmno,
-      error: result.error,
-      code: result.code || "",
-    });
-    result = await sendNetgsmSms({
-      phone: gsmno,
-      message,
-      kind: "otp",
-      docPath: ref.path,
-    });
-  }
   if (!result.ok) {
     logger.error("OTP SMS failed", result);
     throw new HttpsError(
