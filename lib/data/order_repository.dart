@@ -84,10 +84,13 @@ class OrderRepository {
           subscriptionDiscount > 0 ? SubscriptionDiscount.name : '',
       OrderFields.subscriptionDiscount: subscriptionDiscount,
       OrderFields.total: total,
-      OrderFields.customerName:
-          address.contactName.trim().isNotEmpty
-          ? address.contactName.trim()
-          : AuthStore.instance.fullName,
+      // Müşteri adı üye profilinden; adres iletişim adı kapı/pet adı olabilir.
+      OrderFields.customerName: () {
+        final profile = AuthStore.instance.fullName.trim();
+        if (profile.isNotEmpty) return profile;
+        final contact = address.contactName.trim();
+        return contact;
+      }(),
       OrderFields.phone: AuthStore.instance.phone.trim(),
       OrderFields.address: address.address.trim(),
       OrderFields.city: address.city.trim(),

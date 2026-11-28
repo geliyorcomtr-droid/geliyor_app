@@ -13,6 +13,7 @@ class AuthStore extends ChangeNotifier {
     unawaited(_auth.setLanguageCode('tr'));
     _auth.authStateChanges().listen((user) async {
       await _onAuthChanged(user);
+      // _onAuthChanged zaten authReady + notify yapar; yine de garanti et.
       if (!_authReady) {
         _authReady = true;
         notifyListeners();
@@ -128,6 +129,7 @@ class AuthStore extends ChangeNotifier {
       _gender = '';
       _uid = null;
       _emailVerified = false;
+      _authReady = true;
       notifyListeners();
       return;
     }
@@ -135,6 +137,8 @@ class AuthStore extends ChangeNotifier {
     _uid = user.uid;
     _phone = user.phoneNumber ?? _phone;
     _isLoggedIn = true;
+    // Profil sync'in soğuk açılışta kaçmaması için notify'den önce hazır say.
+    _authReady = true;
 
     try {
       DocumentSnapshot<Map<String, dynamic>> snap;

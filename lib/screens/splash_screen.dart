@@ -4,9 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:geliyor_app/app_bootstrap.dart';
 import 'package:geliyor_app/data/banner_repository.dart';
 import 'package:geliyor_app/data/brand_repository.dart';
+import 'package:geliyor_app/data/contact_bar_repository.dart';
+import 'package:geliyor_app/data/enler_repository.dart';
 import 'package:geliyor_app/data/product_repository.dart';
 import 'package:geliyor_app/data/welcome_splash_repository.dart';
 import 'package:geliyor_app/screens/home_screen.dart';
+import 'package:geliyor_app/services/user_profile_sync.dart';
 import 'package:geliyor_app/theme/app_colors.dart';
 import 'package:geliyor_app/utils/local_image_cache.dart';
 import 'package:geliyor_app/utils/product_image.dart';
@@ -64,7 +67,27 @@ class _SplashScreenState extends State<SplashScreen> {
     unawaited(_warmupBrands());
     unawaited(_warmupBanners());
     unawaited(_warmupProducts());
+    unawaited(_warmupHomeExtras());
     unawaited(_warmupSplash());
+  }
+
+  Future<void> _warmupHomeExtras() async {
+    try {
+      EnlerRepository.instance.startListening();
+      ContactBarRepository.instance.startListening();
+      if (!mounted) return;
+      ImageWarmup.precache(
+        context,
+        [
+          for (final card in EnlerRepository.defaults) card.assetPath,
+          ContactBarRepository.assetPath,
+          ContactBarRepository.whatsappAssetPath,
+          'assets/images/home_akilli_plan.jpg',
+          'assets/images/home_sahiplendirme.png',
+        ],
+        cacheWidth: bannerCachePx,
+      );
+    } catch (_) {}
   }
 
   Future<void> _warmupBrands() async {
@@ -149,6 +172,10 @@ class _SplashScreenState extends State<SplashScreen> {
     _tapEnableTimer?.cancel();
     try {
       await AppBootstrap.whenFirebaseReady.timeout(const Duration(seconds: 8));
+    } catch (_) {}
+    // Mama sayacı için üye profili (dost + mama takibi) hydrate olsun.
+    try {
+      await UserProfileSync.sync().timeout(const Duration(seconds: 4));
     } catch (_) {}
     if (!mounted) return;
     Navigator.of(context).pushReplacement(

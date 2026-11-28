@@ -84,10 +84,7 @@ class AdminAuth extends ChangeNotifier {
     }
 
     try {
-      final snap = await _db
-          .collection(FirestoreCollections.users)
-          .doc(user.uid)
-          .get();
+      final snap = await _fetchUserDoc(user.uid);
       final data = snap.data();
       final role =
           (data?[UserFields.userRole] as String?) ??
@@ -104,7 +101,15 @@ class AdminAuth extends ChangeNotifier {
         _uid = null;
       }
     } catch (e) {
-      _error = 'Rol kontrolü başarısız: $e';
+      final text = '$e';
+      final offline = text.contains('unavailable') ||
+          text.contains('offline') ||
+          text.contains('Offline');
+      _error = offline
+          ? 'Firestore’a ulaşılamadı (çevrimdışı görünüyor). Sayfayı yenileyin, '
+                'gizli pencerede https://geliyortrapp.web.app açın veya '
+                'reklam engelleyiciyi kapatıp tekrar deneyin.'
+          : 'Rol kontrolü başarısız: $e';
       _isAdmin = false;
       await _auth.signOut();
       _email = null;
@@ -113,6 +118,33 @@ class AdminAuth extends ChangeNotifier {
 
     _ready = true;
     notifyListeners();
+  }
+
+  /// Web’de ara sıra “client is offline” gelir; kısa timeout + az deneme.
+  Future<DocumentSnapshot<Map<String, dynamic>>> _fetchUserDoc(String uid) async {
+    final ref = _db.collection(FirestoreCollections.users).doc(uid);
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (attempt > 0) {
+          await Future<void>.delayed(Duration(milliseconds: 300 * attempt));
+          try {
+            await _db.enableNetwork();
+          } catch (_) {}
+        }
+        return await ref.get().timeout(const Duration(seconds: 8));
+      } catch (e) {
+        lastError = e;
+        final text = '$e';
+        final retryable = text.contains('unavailable') ||
+            text.contains('offline') ||
+            text.contains('Offline') ||
+            text.contains('deadline-exceeded') ||
+            text.contains('TimeoutException');
+        if (!retryable) rethrow;
+      }
+    }
+    throw lastError ?? StateError('Firestore kullanıcı dokümanı okunamadı.');
   }
 
   Future<void> signIn({

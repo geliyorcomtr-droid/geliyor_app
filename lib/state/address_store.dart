@@ -239,7 +239,7 @@ class AddressStore extends ChangeNotifier {
     AddressData(
       id: 'home',
       title: 'Evim',
-      contactName: 'Can Dostu',
+      contactName: 'Örnek Üye',
       phone: '+90 555 123 45 67',
       address: 'Ataşehir Mah. 34750 Ataşehir / İstanbul, Daire: 12, Kat: 4',
       city: 'İstanbul',
@@ -250,7 +250,7 @@ class AddressStore extends ChangeNotifier {
     AddressData(
       id: 'work',
       title: 'İş Yerim',
-      contactName: 'Can Dostu',
+      contactName: 'Örnek Üye',
       phone: '+90 555 123 45 67',
       address: 'Levent Mah. Büyükdere Cad. No: 185, Şişli / İstanbul',
       city: 'İstanbul',
@@ -260,7 +260,7 @@ class AddressStore extends ChangeNotifier {
     AddressData(
       id: 'mom',
       title: 'Annemin Evi',
-      contactName: 'Can Dostu',
+      contactName: 'Örnek Üye',
       phone: '+90 555 123 45 67',
       address: 'Kozyatağı Mah. 34742 Kadıköy / İstanbul, Daire: 8',
       city: 'İstanbul',

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:geliyor_app/admin/admin_auth.dart';
@@ -12,7 +15,12 @@ import 'package:geliyor_app/theme/app_colors.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  await AdminAuth.instance.init();
+  try {
+    await FirebaseFirestore.instance.enableNetwork();
+  } catch (_) {}
+  // Firestore rol kontrolü ilk kareyi bloklamasın; aksi halde HTML
+  // "Panel açılıyor…" ekranında takılı kalır.
+  unawaited(AdminAuth.instance.init());
   BrandRepository.instance.startListening();
   CourierFeeRepository.instance.startListening();
   SystemFeedingRepository.instance.startListening();
@@ -52,7 +60,24 @@ class _AdminGate extends StatelessWidget {
         final auth = AdminAuth.instance;
         if (!auth.ready) {
           return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
+            backgroundColor: AppColors.background,
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(color: AppColors.primary),
+                  SizedBox(height: 16),
+                  Text(
+                    'Oturum kontrol ediliyor…',
+                    style: TextStyle(
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           );
         }
         if (auth.isAdmin) {

@@ -363,7 +363,8 @@ class _FrozenNetworkImageState extends State<_FrozenNetworkImage> {
     if (_failed) {
       return SizedBox.expand(child: widget.fallback);
     }
-    return const SizedBox.expand();
+    // Boş şeffaf kutu yerine yumuşak zemin — pop-in daha az çarpıcı.
+    return const ColoredBox(color: AppColors.selected);
   }
 }
 

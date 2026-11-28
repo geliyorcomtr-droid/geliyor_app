@@ -110,52 +110,14 @@ class PetData {
 }
 
 /// Uygulama genelinde paylaşılan evcil dost listesi.
-/// Girişli hesapta Firestore’a yazılır; çıkışta örnek dostlara dönülmez.
+/// Sistem örnek dost göstermez; müşteri ekleyene kadar liste boştur.
+/// Girişli hesapta Firestore’a yazılır; çıkışta yine boş listeye dönülür.
 class PetStore extends ChangeNotifier {
   PetStore._();
 
   static final PetStore instance = PetStore._();
 
-  static const _guestPets = [
-    PetData(
-      name: 'Misket',
-      species: 'Kedi',
-      ageRange: '2 yaş',
-      weight: '2-3 kg',
-      bodyType: 'İdeal',
-      neutered: 'Evet',
-      activityLevel: 'Orta',
-      dailyFoodGrams: 40,
-      allergies: ['Besin'],
-      gender: 'Dişi',
-    ),
-    PetData(
-      name: 'Luna',
-      species: 'Köpek',
-      ageRange: '1,5 yaş',
-      weight: '20-30 kg',
-      bodyType: 'İdeal',
-      neutered: 'Hayır',
-      activityLevel: 'Yüksek',
-      dailyFoodGrams: 260,
-      allergies: ['Çevre'],
-      gender: 'Dişi',
-    ),
-    PetData(
-      name: 'Pamuk',
-      species: 'Kedi',
-      ageRange: '4 yaş',
-      weight: '4-5 kg',
-      bodyType: 'İdeal',
-      neutered: 'Evet',
-      activityLevel: 'Düşük',
-      dailyFoodGrams: 45,
-      allergies: const [],
-      gender: 'Erkek',
-    ),
-  ];
-
-  List<PetData> _pets = List<PetData>.from(_guestPets);
+  List<PetData> _pets = const [];
   int _activePetIndex = 0;
   String? _boundUid;
   bool _suppressPersist = false;
@@ -178,36 +140,15 @@ class PetStore extends ChangeNotifier {
 
   bool isBoundTo(String? uid) => _boundUid == uid;
 
-  bool get hasOnlyGuestPets {
-    if (_pets.length != _guestPets.length) return false;
-    for (var i = 0; i < _pets.length; i++) {
-      if (!_samePet(_pets[i], _guestPets[i])) return false;
-    }
-    return true;
-  }
+  /// Eski çağrılar için: artık örnek dost yok, boş liste.
+  bool get hasOnlyGuestPets => _pets.isEmpty;
 
-  static bool _samePet(PetData a, PetData b) {
-    if (a.name != b.name || a.species != b.species) return false;
-    if (a.ageRange != b.ageRange || a.weight != b.weight) return false;
-    if (a.bodyType != b.bodyType || a.neutered != b.neutered) return false;
-    if (a.activityLevel != b.activityLevel || a.extraFood != b.extraFood) {
-      return false;
-    }
-    if (a.dailyFoodGrams != b.dailyFoodGrams) return false;
-    if ((a.photoUrl ?? '') != (b.photoUrl ?? '')) return false;
-    if ((a.gender ?? '') != (b.gender ?? '')) return false;
-    if (a.allergies.length != b.allergies.length) return false;
-    for (var i = 0; i < a.allergies.length; i++) {
-      if (a.allergies[i] != b.allergies[i]) return false;
-    }
-    return true;
-  }
-
+  /// Çıkış / misafir: sistem dostu yok.
   void showGuestPets() {
     _persistTimer?.cancel();
     _boundUid = null;
     _suppressPersist = true;
-    _pets = List<PetData>.from(_guestPets);
+    _pets = const [];
     _activePetIndex = 0;
     _suppressPersist = false;
     notifyListeners();
@@ -231,7 +172,6 @@ class PetStore extends ChangeNotifier {
     _persistTimer?.cancel();
     final uid = AuthStore.instance.uid;
     if (uid == null || uid.isEmpty) return;
-    if (hasOnlyGuestPets) return;
     await _persist(uid);
   }
 
@@ -273,7 +213,6 @@ class PetStore extends ChangeNotifier {
   }
 
   Future<void> _persist(String uid) async {
-    if (hasOnlyGuestPets) return;
     try {
       await FirebaseFirestore.instance
           .collection(FirestoreCollections.users)

@@ -176,6 +176,39 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
     }
   }
 
+  Future<void> _resendAdminMail(AdminOrder order) async {
+    try {
+      final result = await _functions
+          .httpsCallable('resendAdminOrderMail')
+          .call(<String, dynamic>{'orderId': order.id});
+      if (!mounted) return;
+      final data = result.data;
+      final queued = data is Map && data['queued'] == true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            queued
+                ? (data['message']?.toString() ??
+                      'SMTP yanıt vermedi; mail kuyruğa alındı.')
+                : 'Admin sipariş maili gönderildi.',
+          ),
+        ),
+      );
+    } on FirebaseFunctionsException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.message ?? 'Mail gönderilemedi.'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Mail gönderilemedi: $error')),
+      );
+    }
+  }
+
   Future<void> _confirmStatusChange(AdminOrder order, String status) async {
     if (status == order.status) return;
     if (status == OrderStatuses.delivered) {
@@ -735,6 +768,22 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                     : 'Bekleniyor',
               ),
               _info(
+                'Admin SMS',
+                order.smsAdminCreatedAt != null
+                    ? AdminUi.dateTime(order.smsAdminCreatedAt)
+                    : (order.smsAdminLastError.isNotEmpty
+                          ? 'Hata'
+                          : 'Bekleniyor'),
+              ),
+              _info(
+                'Admin mail',
+                order.mailAdminCreatedAt != null
+                    ? AdminUi.dateTime(order.mailAdminCreatedAt)
+                    : (order.mailAdminLastError.isNotEmpty
+                          ? 'Hata'
+                          : 'Bekleniyor'),
+              ),
+              _info(
                 'Kurye SMS',
                 order.smsShippingAt != null
                     ? AdminUi.dateTime(order.smsShippingAt)
@@ -769,6 +818,37 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                 fontWeight: FontWeight.w700,
                 fontSize: 12,
               ),
+            ),
+          ],
+          if (order.smsAdminLastError.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Admin SMS hatası: ${order.smsAdminLastError}',
+              style: const TextStyle(
+                color: AppColors.error,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+              ),
+            ),
+          ],
+          if (order.mailAdminLastError.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Admin mail hatası: ${order.mailAdminLastError}',
+              style: const TextStyle(
+                color: AppColors.error,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+              ),
+            ),
+          ],
+          if (order.mailAdminCreatedAt == null ||
+              order.mailAdminLastError.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () => _resendAdminMail(order),
+              icon: const Icon(Icons.mail_outline),
+              label: const Text('Admin mailini yeniden gönder'),
             ),
           ],
           if (order.status == OrderStatuses.cancelled ||

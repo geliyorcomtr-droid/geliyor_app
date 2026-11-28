@@ -498,10 +498,14 @@ class AdminOrder {
     this.billingTaxOffice = '',
     this.createdAt,
     this.smsCreatedAt,
+    this.smsAdminCreatedAt,
     this.smsShippingAt,
     this.smsCancelledAt,
     this.smsDeliveredAt,
     this.smsLastError = '',
+    this.smsAdminLastError = '',
+    this.mailAdminCreatedAt,
+    this.mailAdminLastError = '',
   });
 
   final String id;
@@ -536,10 +540,14 @@ class AdminOrder {
   final String billingTaxOffice;
   final DateTime? createdAt;
   final DateTime? smsCreatedAt;
+  final DateTime? smsAdminCreatedAt;
   final DateTime? smsShippingAt;
   final DateTime? smsCancelledAt;
   final DateTime? smsDeliveredAt;
   final String smsLastError;
+  final String smsAdminLastError;
+  final DateTime? mailAdminCreatedAt;
+  final String mailAdminLastError;
 
   int get itemCount => items.fold(0, (sum, item) => sum + item.quantity);
 
@@ -601,6 +609,9 @@ class AdminOrder {
       smsCreatedAt: d[OrderFields.smsCreatedAt] is Timestamp
           ? (d[OrderFields.smsCreatedAt] as Timestamp).toDate()
           : null,
+      smsAdminCreatedAt: d[OrderFields.smsAdminCreatedAt] is Timestamp
+          ? (d[OrderFields.smsAdminCreatedAt] as Timestamp).toDate()
+          : null,
       smsShippingAt: d[OrderFields.smsShippingAt] is Timestamp
           ? (d[OrderFields.smsShippingAt] as Timestamp).toDate()
           : null,
@@ -611,6 +622,11 @@ class AdminOrder {
           ? (d[OrderFields.smsDeliveredAt] as Timestamp).toDate()
           : null,
       smsLastError: (d[OrderFields.smsLastError] as String?) ?? '',
+      smsAdminLastError: (d[OrderFields.smsAdminLastError] as String?) ?? '',
+      mailAdminCreatedAt: d[OrderFields.mailAdminCreatedAt] is Timestamp
+          ? (d[OrderFields.mailAdminCreatedAt] as Timestamp).toDate()
+          : null,
+      mailAdminLastError: (d[OrderFields.mailAdminLastError] as String?) ?? '',
     );
   }
 }

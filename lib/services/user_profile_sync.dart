@@ -66,7 +66,13 @@ class UserProfileSync {
         .listen((snap) {
           if (AuthStore.instance.uid != uid) return;
           if (_hydratedUid != uid) return;
-          if (snap.metadata.isFromCache) return;
+          // Stale cache ile yerel yazıyı ezme; henüz bağlanmamışsa cache uygula.
+          if (snap.metadata.isFromCache && snap.metadata.hasPendingWrites) {
+            return;
+          }
+          if (snap.metadata.isFromCache && PetStore.instance.isBoundTo(uid)) {
+            return;
+          }
           unawaited(
             _applyDoc(
               uid,
@@ -79,6 +85,10 @@ class UserProfileSync {
   }
 
   static Future<void> sync({bool force = false}) async {
+    // authReady olmadan _inFlight kilidi alma: aksi halde soğuk açılışta
+    // erken çıkan sync, authReady=true olduktan sonraki gerçek hydrate'i yutar.
+    if (!AuthStore.instance.authReady && !force) return;
+
     final previous = _inFlight;
     if (previous != null) {
       if (!force) return previous;

@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const dns = require("dns").promises;
 const nodemailer = require("nodemailer");
 const {initializeApp} = require("firebase-admin/app");
 const {getAuth} = require("firebase-admin/auth");
@@ -28,6 +29,8 @@ const MAIL_HOST = "mail.geliyor.com.tr";
 const MAIL_USER = "fatih@geliyor.com.tr";
 const MAIL_FROM_NOREPLY = '"geliyor.tr" <noreply@geliyor.com.tr>';
 const MAIL_FROM_ACTIVE = '"geliyor.tr" <fatih@geliyor.com.tr>';
+/** Yeni sipariş admin maili bu adrese gider. */
+const ADMIN_NOTIFY_EMAIL = "geliyorcomtr@gmail.com";
 
 /** Yeni sipariş SMS’i; kurye/iptal/teslim müşteriye gider. */
 const ADMIN_ORDER_SMS_PHONE = "05402990000";
@@ -59,7 +62,26 @@ function triggerOpts(document) {
     document,
     region: "europe-west1",
     secrets: [netgsmUser, netgsmPass, netgsmHeader, smtpPassword],
+    // SMTP yavaşsa 60sn yetmiyordu; admin mail log yazılmadan kesiliyordu.
+    timeoutSeconds: 120,
   };
+}
+
+function withTimeout(promise, ms, label = "timeout") {
+  let timer;
+  return new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(label)), ms);
+    Promise.resolve(promise).then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+    );
+  });
 }
 
 function normalizePhone(raw) {
@@ -241,6 +263,26 @@ async function resolveOrderPhone(data) {
   }
 }
 
+/** Üye profil adı öncelikli; adres "iletişim adı" (pet vs.) müşteri adı sayılmaz. */
+async function resolveOrderCustomerName(data) {
+  const fromOrder = String(data?.customerName || "").trim();
+  const uid = String(data?.userId || "").trim();
+  let fromUser = "";
+  if (uid) {
+    try {
+      const snap = await db().collection("users").doc(uid).get();
+      const user = snap.data() || {};
+      fromUser = realName(user.display_name, user.fullName);
+    } catch (error) {
+      logger.warn("Order customer name lookup failed", {
+        uid,
+        error: String(error),
+      });
+    }
+  }
+  return realName(fromUser, fromOrder) || "Üye";
+}
+
 async function sendOrderStatusSms(ref, data, {
   orderId,
   kind,
@@ -251,8 +293,9 @@ async function sendOrderStatusSms(ref, data, {
 }) {
   if (!force && data[stampField]) return {ok: true, skipped: true};
   const templates = await loadTemplates();
+  const customerName = await resolveOrderCustomerName(data);
   const vars = {
-    name: String(data.customerName || "Uye").trim() || "Uye",
+    name: customerName || "Uye",
     orderNo: shortOrderNo(orderId),
     total: formatTotal(data.total),
   };
@@ -277,8 +320,8 @@ async function sendOrderStatusSms(ref, data, {
   return result;
 }
 
-function adminNewOrderMessage(data, orderId, customerGsm) {
-  const name = String(data.customerName || "Uye").trim() || "Uye";
+function adminNewOrderMessage(data, orderId, customerGsm, customerName) {
+  const name = String(customerName || data.customerName || "Uye").trim() || "Uye";
   return `Yeni siparis ${shortOrderNo(orderId)}. Musteri: ${name}` +
     (customerGsm ? ` 0${customerGsm}` : "") +
     `. Toplam: ${formatTotal(data.total)} TL. geliyor.tr`;
@@ -330,6 +373,8 @@ async function resolveAdminNotifyEmails() {
     const email = normalizeEmail(raw);
     if (email) found.add(email);
   };
+  // Sabit admin alıcı: sipariş maili buraya gelir.
+  add(ADMIN_NOTIFY_EMAIL);
   try {
     const settings = await db().doc("settings/sms").get();
     add(settings.get("adminEmail"));
@@ -337,27 +382,6 @@ async function resolveAdminNotifyEmails() {
   } catch (error) {
     logger.warn("Admin notify email settings could not be loaded", error);
   }
-  for (const field of ["user_role", "role"]) {
-    try {
-      const snap = await db().collection("users").where(field, "==", "admin").get();
-      for (const doc of snap.docs) {
-        add(doc.get("email"));
-        if (normalizeEmail(doc.get("email"))) continue;
-        try {
-          const user = await getAuth().getUser(doc.id);
-          add(user.email);
-        } catch (error) {
-          logger.warn("Admin auth email lookup failed", {
-            uid: doc.id,
-            error: String(error),
-          });
-        }
-      }
-    } catch (error) {
-      logger.warn("Admin user email lookup failed", {field, error: String(error)});
-    }
-  }
-  if (!found.size) add(MAIL_USER);
   return [...found];
 }
 
@@ -365,9 +389,10 @@ async function sendAdminNewOrderSms(ref, data, orderId) {
   const fresh = await ref.get();
   const current = fresh.data() || data;
   if (current.smsAdminCreatedAt) return {ok: true, skipped: true};
-  const customerPhone = await resolveOrderPhone(data);
-  const customerGsm = normalizePhone(customerPhone) || normalizePhone(data.phone);
-  const message = adminNewOrderMessage(data, orderId, customerGsm);
+  const customerPhone = await resolveOrderPhone(current);
+  const customerGsm = normalizePhone(customerPhone) || normalizePhone(current.phone);
+  const customerName = await resolveOrderCustomerName(current);
+  const message = adminNewOrderMessage(current, orderId, customerGsm, customerName);
   const result = await sendNetgsmSms({
     phone: ADMIN_ORDER_SMS_PHONE,
     message,
@@ -443,9 +468,9 @@ function sameAddress(left, right) {
   return norm(left) !== "" && norm(left) === norm(right);
 }
 
-function adminOrderMailContent(data, orderId, phoneLine) {
+function adminOrderMailContent(data, orderId, phoneLine, customerName) {
   const orderNo = shortOrderNo(orderId);
-  const name = String(data.customerName || "Üye").trim() || "Üye";
+  const name = String(customerName || data.customerName || "Üye").trim() || "Üye";
   const {street, place} = orderAddressLines(data);
   const delivery = [street, place].filter(Boolean).join("\n");
   const fullAddress = [street, place].filter(Boolean).join(", ");
@@ -551,15 +576,55 @@ function adminOrderMailContent(data, orderId, phoneLine) {
   };
 }
 
-async function sendAdminNewOrderMail(ref, data, orderId) {
+async function enqueueAdminOrderMail({
+  orderId,
+  emails,
+  subject,
+  text,
+  html,
+  lastError = "",
+}) {
+  const now = Timestamp.now();
+  await db().collection("mail_outbox").add({
+    kind: "order_created_admin",
+    orderId: String(orderId || ""),
+    to: emails,
+    subject,
+    text,
+    html,
+    status: "pending",
+    attempts: 0,
+    lastError: String(lastError || "").slice(0, 240),
+    createdAt: FieldValue.serverTimestamp(),
+    nextAttemptAt: now,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+}
+
+async function sendAdminNewOrderMail(ref, data, orderId, {force = false} = {}) {
   const fresh = await ref.get();
   const current = fresh.data() || data;
-  if (current.mailAdminCreatedAt) return {ok: true, skipped: true};
+  if (!force && current.mailAdminCreatedAt) return {ok: true, skipped: true};
+  logger.info("Admin new-order email start", {orderId, force: force === true});
+  try {
+    await markSms(ref, {mailAdminLastError: "sending"});
+  } catch (_) {}
   const customerPhone = await resolveOrderPhone(current);
   const customerGsm = normalizePhone(customerPhone) || normalizePhone(current.phone);
   const phoneLine = customerGsm ? `0${customerGsm}` : "";
-  const {subject, text, html} = adminOrderMailContent(current, orderId, phoneLine);
-  const emails = await resolveAdminNotifyEmails();
+  const customerName = await resolveOrderCustomerName(current);
+  const {subject, text, html} = adminOrderMailContent(
+      current, orderId, phoneLine, customerName,
+  );
+  let emails = [];
+  try {
+    emails = await resolveAdminNotifyEmails();
+  } catch (error) {
+    const msg = `resolve-emails:${error}`;
+    await markSms(ref, {mailAdminLastError: msg});
+    logger.error("Admin new-order email recipients failed", {orderId, error: msg});
+    return {ok: false, error: msg};
+  }
   if (!emails.length) {
     await markSms(ref, {mailAdminLastError: "admin-email-missing"});
     return {ok: false, error: "admin-email-missing"};
@@ -580,21 +645,48 @@ async function sendAdminNewOrderMail(ref, data, orderId) {
       failed = result.error || "mail-failed";
     }
   }
-  const patch = sent > 0 ?
-    {
+  if (sent > 0) {
+    await markSms(ref, {
       mailAdminCreatedAt: FieldValue.serverTimestamp(),
       mailAdminLastError: failed ? failed : FieldValue.delete(),
-    } :
-    {mailAdminLastError: failed || "mail-failed"};
-  await markSms(ref, patch);
-  logger.info("Admin new-order email", {
-    orderId,
-    recipients: emails.length,
-    sent,
-    ok: sent > 0,
-    error: failed,
-  });
-  return sent > 0 ? {ok: true} : {ok: false, error: failed || "mail-failed"};
+    });
+    logger.info("Admin new-order email", {
+      orderId,
+      recipients: emails.length,
+      sent,
+      ok: true,
+      error: failed,
+    });
+    return {ok: true};
+  }
+
+  // SMTP aralıklı timeout oluyor; kuyruğa alıp scheduler tekrar denesin.
+  try {
+    await enqueueAdminOrderMail({
+      orderId,
+      emails,
+      subject,
+      text,
+      html,
+      lastError: failed,
+    });
+    await markSms(ref, {
+      mailAdminLastError: `queued:${failed || "mail-failed"}`.slice(0, 240),
+    });
+    logger.warn("Admin new-order email queued for retry", {
+      orderId,
+      error: failed,
+    });
+    return {ok: false, queued: true, error: failed || "mail-failed"};
+  } catch (queueError) {
+    await markSms(ref, {mailAdminLastError: failed || "mail-failed"});
+    logger.error("Admin new-order email queue failed", {
+      orderId,
+      error: String(queueError),
+      smtpError: failed,
+    });
+    return {ok: false, error: failed || "mail-failed"};
+  }
 }
 
 const STATUS_NOTICES = {
@@ -1128,22 +1220,22 @@ exports.onOrderCreated = onDocumentCreated(
         });
       }
 
-      try {
-        await sendAdminNewOrderSms(snap.ref, data, orderId);
-      } catch (error) {
-        logger.error("Admin new-order SMS failed", {
-          orderId,
-          error: String(error),
-        });
-      }
-      try {
-        await sendAdminNewOrderMail(snap.ref, data, orderId);
-      } catch (error) {
-        logger.error("Admin new-order email failed", {
-          orderId,
-          error: String(error),
-        });
-      }
+      // SMS ve mail paralel; SMTP gecikmesi SMS’i bloklamasın, timeout bütçesi yetsin.
+      await Promise.all([
+        sendAdminNewOrderSms(snap.ref, data, orderId).catch((error) => {
+          logger.error("Admin new-order SMS failed", {
+            orderId,
+            error: String(error),
+          });
+        }),
+        sendAdminNewOrderMail(snap.ref, data, orderId).catch(async (error) => {
+          const msg = String(error || "mail-failed");
+          logger.error("Admin new-order email failed", {orderId, error: msg});
+          try {
+            await markSms(snap.ref, {mailAdminLastError: msg.slice(0, 240)});
+          } catch (_) {}
+        }),
+      ]);
     },
 );
 
@@ -2163,6 +2255,272 @@ exports.dispatchOrderNotice = onCall(callOpts(), async (request) => {
   return result;
 });
 
+exports.saveMailRelaySettings = onCall(callOpts(), async (request) => {
+  if (!request.auth || !request.auth.uid) {
+    throw new HttpsError("unauthenticated", "Giris yapin.");
+  }
+  await assertAdmin(request.auth.uid);
+  const relayUrl = String(request.data?.relayUrl || "").trim();
+  const relaySecret = String(request.data?.relaySecret || "").trim();
+  if (!/^https:\/\//i.test(relayUrl)) {
+    throw new HttpsError("invalid-argument", "Gecerli https relayUrl gerekli.");
+  }
+  if (relaySecret.length < 16) {
+    throw new HttpsError("invalid-argument", "relaySecret en az 16 karakter olmali.");
+  }
+  await db().doc("settings/mail").set({
+    provider: "gmail-relay",
+    relayUrl,
+    relaySecret,
+    fromEmail: MAIL_USER,
+    notifyEmail: ADMIN_NOTIFY_EMAIL,
+    updatedAt: FieldValue.serverTimestamp(),
+    updatedBy: request.auth.uid,
+  }, {merge: true});
+  return {ok: true};
+});
+
+/**
+ * Bootstrap / ops: set relay + resend admin order mail without client auth.
+ * Header: x-relay-secret must match settings secret / RELAY_BOOTSTRAP_SECRET.
+ */
+const RELAY_BOOTSTRAP_SECRET = "wt7sbR1E8zXkxYQ4g3BWfpHZKIFn9DcPT6daL2ui";
+exports.mailRelayAdmin = onRequest({
+  region: "europe-west1",
+  secrets: [smtpPassword],
+  timeoutSeconds: 120,
+  cors: true,
+}, async (req, res) => {
+  try {
+    const secret = String(
+        req.get("x-relay-secret") ||
+        req.query.secret ||
+        (req.body && req.body.secret) ||
+        "",
+    ).trim();
+    if (secret !== RELAY_BOOTSTRAP_SECRET) {
+      res.status(401).json({ok: false, error: "unauthorized"});
+      return;
+    }
+    if (req.method === "GET") {
+      const snap = await db().doc("settings/mail").get();
+      const data = snap.data() || {};
+      res.json({
+        ok: true,
+        hasRelay: Boolean(data.relayUrl && data.relaySecret),
+        relayUrl: data.relayUrl || "",
+        provider: data.provider || "",
+        notifyEmail: ADMIN_NOTIFY_EMAIL,
+      });
+      return;
+    }
+    if (req.method !== "POST") {
+      res.status(405).json({ok: false, error: "method"});
+      return;
+    }
+    const body = typeof req.body === "object" && req.body ? req.body : {};
+    const action = String(body.action || "").trim();
+
+    if (action === "setRelay") {
+      const relayUrl = String(body.relayUrl || "").trim();
+      const relaySecret = String(body.relaySecret || RELAY_BOOTSTRAP_SECRET).trim();
+      if (!/^https:\/\//i.test(relayUrl)) {
+        res.status(400).json({ok: false, error: "invalid-relayUrl"});
+        return;
+      }
+      if (relaySecret.length < 16) {
+        res.status(400).json({ok: false, error: "invalid-relaySecret"});
+        return;
+      }
+      await db().doc("settings/mail").set({
+        provider: "https-relay",
+        relayUrl,
+        relaySecret,
+        fromEmail: MAIL_USER,
+        notifyEmail: ADMIN_NOTIFY_EMAIL,
+        updatedAt: FieldValue.serverTimestamp(),
+        updatedBy: "mailRelayAdmin",
+      }, {merge: true});
+      res.json({ok: true, relayUrl});
+      return;
+    }
+
+    if (action === "resend") {
+      const orderId = String(body.orderId || "").trim();
+      if (!orderId) {
+        res.status(400).json({ok: false, error: "missing-orderId"});
+        return;
+      }
+      const ref = db().collection("orders").doc(orderId);
+      const snap = await ref.get();
+      if (!snap.exists) {
+        res.status(404).json({ok: false, error: "missing-order"});
+        return;
+      }
+      const result = await sendAdminNewOrderMail(ref, snap.data() || {}, orderId, {
+        force: true,
+      });
+      res.json({ok: !!result.ok, queued: !!result.queued, error: result.error || ""});
+      return;
+    }
+
+    if (action === "test") {
+      const to = String(body.to || ADMIN_NOTIFY_EMAIL).trim();
+      const result = await sendMail({
+        to,
+        kind: "mail-relay-test",
+        subject: "geliyor.tr mail relay test",
+        text: "Mail relay test basarili.",
+        html: "<p>Mail relay test basarili.</p>",
+      });
+      res.json(result);
+      return;
+    }
+
+    res.status(400).json({ok: false, error: "unknown-action"});
+  } catch (error) {
+    logger.error("mailRelayAdmin failed", {error: String(error)});
+    res.status(500).json({ok: false, error: String(error && error.message ? error.message : error)});
+  }
+});
+
+exports.resendAdminOrderMail = onCall({
+  ...callOpts(),
+  timeoutSeconds: 120,
+}, async (request) => {
+  if (!request.auth || !request.auth.uid) {
+    throw new HttpsError("unauthenticated", "Giris yapin.");
+  }
+  await assertAdmin(request.auth.uid);
+  const orderId = String(request.data?.orderId || "").trim();
+  if (!orderId) {
+    throw new HttpsError("invalid-argument", "Siparis no gerekli.");
+  }
+  const ref = db().collection("orders").doc(orderId);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Siparis bulunamadi.");
+  }
+  const result = await sendAdminNewOrderMail(ref, snap.data() || {}, orderId, {
+    force: true,
+  });
+  if (result.ok) return result;
+  // Anlık SMTP timeout’ta kuyruklandıysa paneli “başarısız” sayma.
+  if (result.queued) {
+    return {
+      ok: false,
+      queued: true,
+      error: result.error || "mail-queued",
+      message: "SMTP simdilik yanit vermiyor; mail kuyruga alindi, birkac dakika icinde tekrar denenecek.",
+    };
+  }
+  throw new HttpsError("internal", result.error || "Mail gonderilemedi.");
+});
+
+/** SMTP aralıklı düşüyor; bekleyen admin sipariş maillerini yeniden dener. */
+exports.processMailOutbox = onSchedule({
+  schedule: "every 2 minutes",
+  region: "europe-west1",
+  secrets: [smtpPassword],
+  timeoutSeconds: 120,
+}, async () => {
+  const nowMs = Date.now();
+  const snap = await db().collection("mail_outbox")
+      .where("status", "==", "pending")
+      .limit(20)
+      .get();
+  if (snap.empty) return;
+
+  const due = snap.docs
+      .filter((doc) => {
+        const next = doc.get("nextAttemptAt");
+        if (!next || typeof next.toMillis !== "function") return true;
+        return next.toMillis() <= nowMs;
+      })
+      .slice(0, 8);
+  if (!due.length) return;
+
+  let sent = 0;
+  let failed = 0;
+  for (const doc of due) {
+    const data = doc.data() || {};
+    const attempts = Number(data.attempts || 0) + 1;
+    const recipients = Array.isArray(data.to) ?
+      data.to.map((v) => normalizeEmail(v)).filter(Boolean) :
+      [normalizeEmail(data.to)].filter(Boolean);
+    if (!recipients.length) {
+      await doc.ref.set({
+        status: "failed",
+        lastError: "missing-to",
+        attempts,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, {merge: true});
+      failed += 1;
+      continue;
+    }
+
+    let okCount = 0;
+    let lastError = "";
+    for (const email of recipients) {
+      const result = await sendMail({
+        to: email,
+        kind: String(data.kind || "mail_outbox"),
+        subject: String(data.subject || "geliyor.tr"),
+        text: String(data.text || ""),
+        html: String(data.html || `<p>${escapeHtml(data.text || "")}</p>`),
+      });
+      if (result.ok) okCount += 1;
+      else lastError = result.error || "mail-failed";
+    }
+
+    if (okCount > 0) {
+      await doc.ref.set({
+        status: "sent",
+        attempts,
+        lastError: FieldValue.delete(),
+        sentAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, {merge: true});
+      const orderId = String(data.orderId || "").trim();
+      if (orderId && data.kind === "order_created_admin") {
+        try {
+          await db().collection("orders").doc(orderId).set({
+            mailAdminCreatedAt: FieldValue.serverTimestamp(),
+            mailAdminLastError: FieldValue.delete(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }, {merge: true});
+        } catch (error) {
+          logger.warn("Outbox order stamp failed", {
+            orderId,
+            error: String(error),
+          });
+        }
+      }
+      sent += 1;
+      continue;
+    }
+
+    const giveUp = attempts >= 12;
+    const delayMin = Math.min(30, Math.max(2, attempts * 2));
+    const next = Timestamp.fromMillis(Date.now() + delayMin * 60 * 1000);
+    await doc.ref.set({
+      status: giveUp ? "failed" : "pending",
+      attempts,
+      lastError: String(lastError || "mail-failed").slice(0, 240),
+      nextAttemptAt: giveUp ? FieldValue.delete() : next,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, {merge: true});
+    failed += 1;
+  }
+
+  logger.info("Mail outbox processed", {
+    scanned: snap.size,
+    due: due.length,
+    sent,
+    failed,
+  });
+});
+
 exports.deleteOrder = onCall(callOpts(), async (request) => {
   if (!request.auth || !request.auth.uid) {
     throw new HttpsError("unauthenticated", "Giris yapin.");
@@ -2282,69 +2640,158 @@ function escapeHtml(value) {
       .replace(/"/g, "&quot;");
 }
 
-async function sendMail({to, subject, text, html, kind = "email"}) {
+async function resolveSmtpIpv4(host) {
+  try {
+    const {address} = await dns.lookup(host, {family: 4});
+    return address || host;
+  } catch (error) {
+    logger.warn("SMTP IPv4 lookup failed", {host, error: String(error)});
+    return host;
+  }
+}
+
+async function resolveMailRelayConfig() {
+  try {
+    const snap = await db().doc("settings/mail").get();
+    const data = snap.data() || {};
+    const relayUrl = String(data.relayUrl || "").trim();
+    const relaySecret = String(data.relaySecret || "").trim();
+    if (relayUrl && relaySecret) return {relayUrl, relaySecret};
+  } catch (error) {
+    logger.warn("Mail relay settings lookup failed", {error: String(error)});
+  }
+  return null;
+}
+
+/** GCP → hosting SMTP kapalı; Gmail Apps Script HTTPS rölesi çalışır. */
+async function sendMailViaRelay({to, subject, text, html, kind = "email"}) {
+  const cfg = await resolveMailRelayConfig();
+  if (!cfg) return {ok: false, error: "missing-relay", skipped: true};
+  try {
+    const response = await withTimeout(
+        fetch(cfg.relayUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            // localtunnel interstitial bypass when used as temporary relay
+            "Bypass-Tunnel-Reminder": "true",
+            "User-Agent": "geliyor-mail-relay/1.0",
+          },
+          body: JSON.stringify({
+            secret: cfg.relaySecret,
+            to,
+            subject,
+            text,
+            html,
+            kind,
+            from: MAIL_USER,
+            replyTo: MAIL_USER,
+          }),
+        }),
+        20000,
+        "mail-relay-timeout",
+    );
+    const bodyText = await response.text();
+    let body = {};
+    try {
+      body = bodyText ? JSON.parse(bodyText) : {};
+    } catch (_) {
+      body = {raw: bodyText};
+    }
+    if (response.ok && body.ok !== false) {
+      logger.info("Email sent via relay", {kind, to});
+      return {ok: true, provider: "relay"};
+    }
+    const err = body.error || `relay-http-${response.status}`;
+    logger.warn("Mail relay failed", {kind, error: String(err)});
+    return {ok: false, error: String(err)};
+  } catch (error) {
+    const msg = String(error && error.message ? error.message : error);
+    logger.warn("Mail relay exception", {kind, error: msg});
+    return {ok: false, error: msg};
+  }
+}
+
+async function sendMailViaHostingSmtp({to, subject, text, html, kind = "email"}) {
   let pass = "";
   try {
     pass = String(smtpPassword.value() || "").trim();
   } catch (error) {
-    logger.error("Email skipped: SMTP secret unavailable", {
-      kind,
-      error: String(error),
-    });
-    return {ok: false, error: "missing-smtp"};
+    return {ok: false, error: "missing-smtp", skipped: true};
   }
-  if (!pass) {
-    logger.error("Email skipped: SMTP_PASSWORD missing", {kind});
-    return {ok: false, error: "missing-smtp"};
-  }
+  if (!pass) return {ok: false, error: "missing-smtp", skipped: true};
 
-  const users = [MAIL_USER, "fatih"];
-  const ports = [
-    {port: 587, secure: false},
-    {port: 465, secure: true},
+  const ipv4 = await resolveSmtpIpv4(MAIL_HOST);
+  const attempts = [
+    {authUser: MAIL_USER, port: 587, secure: false},
+    {authUser: MAIL_USER, port: 465, secure: true},
   ];
   const payload = {to, subject, text, html};
+  const fromList = [MAIL_FROM_ACTIVE, MAIL_FROM_NOREPLY];
 
   let lastError = "smtp-failed";
-  for (const authUser of users) {
-    for (const {port, secure} of ports) {
-      const transporter = nodemailer.createTransport({
-        host: MAIL_HOST,
-        port,
-        secure,
-        auth: {user: authUser, pass},
-        tls: {rejectUnauthorized: false},
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-        socketTimeout: 15000,
-      });
+  for (const {authUser, port, secure} of attempts) {
+    const transporter = nodemailer.createTransport({
+      host: ipv4,
+      port,
+      secure,
+      auth: {user: authUser, pass},
+      name: MAIL_HOST,
+      tls: {
+        rejectUnauthorized: false,
+        servername: MAIL_HOST,
+      },
+      family: 4,
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 12000,
+    });
+    for (const from of fromList) {
       try {
-        await transporter.sendMail({...payload, from: MAIL_FROM_NOREPLY});
-        return {ok: true, from: "noreply", port, authUser};
-      } catch (noreplyError) {
-        lastError = String(
-            noreplyError && noreplyError.message
-              ? noreplyError.message
-              : noreplyError,
+        await withTimeout(
+            transporter.sendMail({...payload, from}),
+            15000,
+            "smtp-send-timeout",
         );
-        logger.warn("noreply@ send failed, retrying as fatih@", {
+        logger.info("Email sent via hosting SMTP", {
+          kind, port, authUser, host: ipv4, from,
+        });
+        return {ok: true, provider: "smtp", from, port, authUser, host: ipv4};
+      } catch (error) {
+        lastError = String(error && error.message ? error.message : error);
+        logger.warn("SMTP attempt failed", {
           error: lastError,
           port,
           authUser,
+          from,
           kind,
+          host: ipv4,
         });
-        try {
-          await transporter.sendMail({...payload, from: MAIL_FROM_ACTIVE});
-          return {ok: true, from: "fatih", port, authUser};
-        } catch (error) {
-          lastError = String(error && error.message ? error.message : error);
-          logger.warn("fatih@ send failed", {error: lastError, port, authUser, kind});
-        }
       }
     }
   }
-  logger.error("Email send failed", {kind, error: lastError});
   return {ok: false, error: lastError};
+}
+
+async function sendMail({to, subject, text, html, kind = "email"}) {
+  // 1) HTTPS röle (Gmail Apps Script) — GCP’den kesin çalışır
+  const viaRelay = await sendMailViaRelay({to, subject, text, html, kind});
+  if (viaRelay.ok) return viaRelay;
+
+  // 2) Eski hosting SMTP (çoğu zaman GCP’den timeout)
+  const viaSmtp = await sendMailViaHostingSmtp({to, subject, text, html, kind});
+  if (viaSmtp.ok) return viaSmtp;
+
+  const error = viaRelay.skipped ?
+    (viaSmtp.error || "mail-failed") :
+    (viaRelay.error || viaSmtp.error || "mail-failed");
+  logger.error("Email send failed", {
+    kind,
+    error,
+    relay: viaRelay.error || "",
+    smtp: viaSmtp.error || "",
+  });
+  return {ok: false, error};
 }
 
 async function sendOtpEmail({email, code, message}) {

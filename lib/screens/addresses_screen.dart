@@ -153,7 +153,7 @@ class _AddressesScreenState extends State<AddressesScreen> {
       _editingId = null;
       _formError = null;
       _titleController.clear();
-      _contactController.clear();
+      _contactController.text = AuthStore.instance.fullName.trim();
       _addressController.clear();
       _nationalIdController.clear();
       _taxOfficeController.clear();
@@ -784,9 +784,9 @@ class _AddressesScreenState extends State<AddressesScreen> {
               ),
               const SizedBox(height: 10),
               _buildField(
-                label: 'İletişim Adı',
+                label: 'Ad Soyad',
                 controller: _contactController,
-                hint: 'Örn. Can Dostu',
+                hint: 'Örn. Ayşe Yılmaz',
               ),
               const SizedBox(height: 10),
               _buildField(

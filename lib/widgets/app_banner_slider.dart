@@ -19,7 +19,6 @@ class AppBannerSlot extends StatelessWidget {
   });
 
   final BannerPlacement placement;
-  // ignore: unused_field
   final List<String> fallbackAssets;
   final bool autoPlay;
   final Duration autoPlayInterval;
@@ -33,9 +32,52 @@ class AppBannerSlot extends StatelessWidget {
       builder: (context, snapshot) {
         final remote = snapshot.data;
         if (remote == null) {
-          return SizedBox(height: placement.height);
+          // İlk snapshot: yanlış asset flaşı yok; yumuşak zemin.
+          if (fallbackAssets.isNotEmpty) {
+            return SizedBox(
+              height: placement.height,
+              width: double.infinity,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(placement.boxRadius),
+                child: buildProductImage(
+                  fallbackAssets.first,
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                  filterQuality: FilterQuality.medium,
+                  cacheWidth: bannerCachePx,
+                ),
+              ),
+            );
+          }
+          return ColoredBox(
+            color: AppColors.selected,
+            child: SizedBox(
+              width: double.infinity,
+              height: placement.height,
+            ),
+          );
         }
-        if (remote.isEmpty) return const SizedBox.shrink();
+        if (remote.isEmpty) {
+          if (fallbackAssets.isNotEmpty) {
+            return SizedBox(
+              height: placement.height,
+              width: double.infinity,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(placement.boxRadius),
+                child: buildProductImage(
+                  fallbackAssets.first,
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                  filterQuality: FilterQuality.medium,
+                  cacheWidth: bannerCachePx,
+                ),
+              ),
+            );
+          }
+          return const SizedBox.shrink();
+        }
         final ordered = [...remote]
           ..sort((a, b) => a.order.compareTo(b.order));
         ImageWarmup.precache(
@@ -111,25 +153,20 @@ class _AppBannerStripState extends State<AppBannerStrip> {
   Future<void> _start() async {
     await _sub?.cancel();
     _sub = null;
+    // Önce hatırlanan / fallback ile anında boya; her şerit için ayrı
+    // server get yapma (ana sayfada takılmanın ana nedeni).
     final remembered = _remembered[widget.placement.id];
-    if (mounted && remembered != null && remembered.isNotEmpty) {
+    final fallback = widget.fallbackAsset.trim();
+    final initial = (remembered != null && remembered.isNotEmpty)
+        ? remembered
+        : fallback;
+    if (mounted && initial.isNotEmpty) {
       setState(() {
         _ready = true;
-        _path = remembered;
+        _path = initial;
       });
+      ImageWarmup.precache(context, [initial], cacheWidth: bannerCachePx);
     }
-    try {
-      final cached = await BannerRepository.instance.fetchActiveFromCache(
-        placement: widget.placement.id,
-      );
-      _apply(cached, fromServer: false);
-    } catch (_) {}
-    try {
-      final banners = await BannerRepository.instance.fetchActiveFromServer(
-        placement: widget.placement.id,
-      );
-      _apply(banners, fromServer: true);
-    } catch (_) {}
     if (!mounted) return;
     _sub = BannerRepository.instance
         .watchActiveMeta(placement: widget.placement.id)
@@ -190,7 +227,13 @@ class _AppBannerStripState extends State<AppBannerStrip> {
   @override
   Widget build(BuildContext context) {
     if (!_ready || _path == null) {
-      return SizedBox(height: widget.placement.height);
+      return ColoredBox(
+        color: AppColors.selected,
+        child: SizedBox(
+          width: double.infinity,
+          height: widget.placement.height,
+        ),
+      );
     }
     final strip = SizedBox(
       width: double.infinity,
@@ -204,7 +247,7 @@ class _AppBannerStripState extends State<AppBannerStrip> {
               width: double.infinity,
               height: double.infinity,
               alignment: Alignment.center,
-              filterQuality: FilterQuality.high,
+              filterQuality: FilterQuality.medium,
               cacheWidth: bannerCachePx,
             ),
           ),

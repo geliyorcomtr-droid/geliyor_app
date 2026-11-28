@@ -6,7 +6,9 @@ import 'package:geliyor_app/app_bootstrap.dart';
 import 'package:geliyor_app/app_navigator.dart';
 import 'package:geliyor_app/admin/category_repository.dart';
 import 'package:geliyor_app/data/brand_repository.dart';
+import 'package:geliyor_app/data/contact_bar_repository.dart';
 import 'package:geliyor_app/data/courier_fee_repository.dart';
+import 'package:geliyor_app/data/enler_repository.dart';
 import 'package:geliyor_app/data/system_feeding_repository.dart';
 import 'package:geliyor_app/data/welcome_splash_repository.dart';
 import 'package:geliyor_app/firebase_options.dart';
@@ -46,6 +48,8 @@ Future<void> main() async {
     CourierFeeRepository.instance.startListening();
     CategoryRepository.instance.startListening();
     SystemFeedingRepository.instance.startListening();
+    EnlerRepository.instance.startListening();
+    ContactBarRepository.instance.startListening();
     LoginGate.openLogin = (context) async {
       final result = await Navigator.of(context).push<bool>(
         MaterialPageRoute(
