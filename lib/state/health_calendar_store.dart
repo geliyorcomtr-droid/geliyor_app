@@ -205,11 +205,17 @@ class HealthCalendarStore extends ChangeNotifier {
     final items = <Map<String, dynamic>>[];
     final entries = _saved.values.toList();
     for (final entry in entries) {
+      final today = _dateOnly(DateTime.now());
       var notifyAt = _dateOnly(
         entry.nextDueDate.subtract(Duration(days: daysBefore)),
       );
       if (notifyAt.isAfter(entry.nextDueDate)) {
         notifyAt = _dateOnly(entry.nextDueDate);
+      }
+      // Hatırlatma günü geçmişse bugüne çek; sunucu yakalama penceresi açılsın.
+      if (notifyAt.isBefore(today) &&
+          !today.isAfter(_dateOnly(entry.nextDueDate))) {
+        notifyAt = today;
       }
       final serviceOn = !_disabled.contains(entry.title);
       final reminderDate = serviceOn ? _ymd(notifyAt) : '9999-12-31';

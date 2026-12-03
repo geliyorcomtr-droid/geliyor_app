@@ -1105,10 +1105,12 @@ class _HealthScreenState extends State<HealthScreen> {
             onTap: _closeReminder,
             child: Container(color: Colors.black.withValues(alpha: 0.35)),
           ),
-          Align(
-            alignment: Alignment.bottomCenter,
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 8,
+            bottom: 0,
             child: Container(
-              height: AppPageFrame.contentHeight - 8,
               width: double.infinity,
               decoration: const BoxDecoration(
                 color: AppColors.surface,
@@ -1523,13 +1525,28 @@ class _HealthScreenState extends State<HealthScreen> {
           ),
           const SizedBox(height: 4),
           Expanded(
-            child: GridView.builder(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final cells = startWeekday - 1 + daysInMonth;
+                final rows = (cells / 7).ceil().clamp(1, 6);
+                const spacing = 1.0;
+                final extent =
+                    ((constraints.maxHeight - (rows - 1) * spacing) / rows)
+                        .clamp(0.0, 22.0);
+                final gridHeight = rows * extent + (rows - 1) * spacing;
+                return Align(
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(
+                    height: gridHeight,
+                    child: GridView.builder(
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: startWeekday - 1 + daysInMonth,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              padding: EdgeInsets.zero,
+              itemCount: cells,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 7,
-                mainAxisSpacing: 2,
+                mainAxisSpacing: spacing,
                 crossAxisSpacing: 2,
+                mainAxisExtent: extent,
               ),
               itemBuilder: (context, index) {
                 if (index < startWeekday - 1) {
@@ -1558,9 +1575,14 @@ class _HealthScreenState extends State<HealthScreen> {
                       '$day',
                       style: TextStyle(
                         color: selected ? AppColors.surface : AppColors.text,
-                        fontSize: 11,
+                        fontSize: extent < 16 ? 9 : 11,
                         fontWeight: FontWeight.w700,
+                        height: 1,
                       ),
+                    ),
+                  ),
+                );
+              },
                     ),
                   ),
                 );

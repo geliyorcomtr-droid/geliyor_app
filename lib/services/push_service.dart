@@ -53,10 +53,20 @@ class PushService {
       alert: true,
       badge: true,
       sound: true,
+      announcement: true,
+      carPlay: false,
+      criticalAlert: false,
+      provisional: false,
     );
     if (settings.authorizationStatus == AuthorizationStatus.denied) {
+      debugPrint('FCM: bildirim izni reddedildi.');
       return;
     }
+
+    // Android 13+: sistem bildirimi izni yoksa kilit ekranına düşmez.
+    try {
+      await messaging.setAutoInitEnabled(true);
+    } catch (_) {}
 
     _tokenSub = messaging.onTokenRefresh.listen((value) {
       unawaited(_saveToken(uid, value));
@@ -73,6 +83,12 @@ class PushService {
       final token = await messaging.getToken();
       if (token != null && token.isNotEmpty) {
         await _saveToken(uid, token);
+        debugPrint(
+          'FCM: token kaydedildi (${defaultTargetPlatform.name}, '
+          'auth=${settings.authorizationStatus})',
+        );
+      } else {
+        debugPrint('FCM: boş token.');
       }
     } catch (error) {
       debugPrint('FCM token alınamadı: $error');

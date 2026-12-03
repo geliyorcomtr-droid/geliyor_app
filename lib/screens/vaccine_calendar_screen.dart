@@ -1087,7 +1087,13 @@ class _VaccineCalendarScreenState extends State<VaccineCalendarScreen> {
         final serviceOn = HealthCalendarStore.instance.isEnabled(
           _currentProcedure.title,
         );
-        return Column(
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            // Anahtar + gün/saat seçicileri dışında takvime kalan yükseklik.
+            const controls = 32.0 + 6 + 8 + 16 + 6 + 32 + 8 + 16 + 6 + 72;
+            final calendarHeight =
+                (constraints.maxHeight - controls).clamp(0.0, 188.0);
+            return Column(
           children: [
             _serviceActiveSwitch(
               enabled: serviceOn,
@@ -1099,7 +1105,7 @@ class _VaccineCalendarScreenState extends State<VaccineCalendarScreen> {
               },
             ),
             const SizedBox(height: 6),
-            Expanded(child: _buildCalendar()),
+            SizedBox(height: calendarHeight, child: _buildCalendar()),
             const SizedBox(height: 8),
             const Text(
               'Bildirim: Kaç Gün Önce',
@@ -1185,6 +1191,8 @@ class _VaccineCalendarScreenState extends State<VaccineCalendarScreen> {
                       ],
                     ),
           ],
+        );
+          },
         );
       },
     );
@@ -1290,14 +1298,27 @@ class _VaccineCalendarScreenState extends State<VaccineCalendarScreen> {
     final startWeekday = first.weekday;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+      alignment: Alignment.topCenter,
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
       decoration: BoxDecoration(
         color: AppColors.background,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppColors.border),
       ),
-      child: Column(
-        children: [
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final cells = startWeekday - 1 + daysInMonth;
+          final rows = (cells / 7).ceil().clamp(1, 6);
+          const headerBlock = 46.0;
+          const spacing = 1.0;
+          final gridBudget =
+              (constraints.maxHeight - headerBlock).clamp(0.0, 200.0);
+          final extent =
+              ((gridBudget - (rows - 1) * spacing) / rows).clamp(0.0, 22.0);
+          final gridHeight = rows * extent + (rows - 1) * spacing;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
           Row(
             children: [
               const Text(
@@ -1349,7 +1370,7 @@ class _VaccineCalendarScreenState extends State<VaccineCalendarScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Row(
             children: [
               for (final d in _weekDays)
@@ -1361,26 +1382,24 @@ class _VaccineCalendarScreenState extends State<VaccineCalendarScreen> {
                       color: AppColors.subText,
                       fontSize: 9,
                       fontWeight: FontWeight.w700,
+                      height: 1,
                     ),
                   ),
                 ),
             ],
           ),
-          const SizedBox(height: 4),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final cells = startWeekday - 1 + daysInMonth;
-                final rows = (cells / 7).ceil().clamp(1, 6);
-                final extent = (constraints.maxHeight / rows) - 2;
-                return GridView.builder(
+          const SizedBox(height: 2),
+          SizedBox(
+            height: gridHeight,
+            child: GridView.builder(
               physics: const NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.zero,
               itemCount: cells,
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 7,
-                mainAxisSpacing: 2,
+                mainAxisSpacing: spacing,
                 crossAxisSpacing: 2,
-                mainAxisExtent: extent < 16 ? 16 : extent,
+                mainAxisExtent: extent,
               ),
               itemBuilder: (context, index) {
                 if (index < startWeekday - 1) {
@@ -1408,18 +1427,19 @@ class _VaccineCalendarScreenState extends State<VaccineCalendarScreen> {
                       '$day',
                       style: TextStyle(
                         color: selected ? AppColors.surface : AppColors.text,
-                        fontSize: 11,
+                        fontSize: extent < 16 ? 9 : 11,
                         fontWeight: FontWeight.w700,
+                        height: 1,
                       ),
                     ),
                   ),
                 );
               },
-                );
-              },
             ),
           ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

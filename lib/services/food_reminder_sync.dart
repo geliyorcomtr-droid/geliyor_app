@@ -91,6 +91,11 @@ class FoodReminderSync {
     if (notifyAt.isAfter(end)) {
       notifyAt = end;
     }
+    // Kalan gün <= hatırlatma günüyse (ör. 3 gün kaldı / 3 gün önce):
+    // geçmişe yazma; bugün yakalama penceresine al.
+    if (notifyAt.isBefore(today)) {
+      notifyAt = today;
+    }
     final reminderDate = _ymd(notifyAt);
     final cycleKey =
         '${_ymd(end)}|${estimate.fromManual ? 'manual' : 'order'}|'
@@ -109,11 +114,19 @@ class FoodReminderSync {
     final existing = await ref.get();
     final prev = existing.data()?[_map] as Map<String, dynamic>?;
     final prevDate = prev?[FoodReminderFields.reminderDate] as String?;
-    final prevSent = prev?[FoodReminderFields.sentFor] as String?;
+    final prevSent = (prev?[FoodReminderFields.sentFor] as String?) ?? '';
     final prevCycle = prev?[FoodReminderFields.cycleKey] as String?;
-    final sentFor = prevCycle == cycleKey && prevDate == reminderDate
-        ? (prevSent ?? '')
-        : '';
+    final prevEnd = (prev?[FoodReminderFields.estimatedEndDate] as String?) ?? '';
+    final endYmd = _ymd(end);
+    // Sunucunun bugün/önce gönderdiği sentFor'u cycle kaymasıyla silme;
+    // aksi halde saatlik job SMS'i tekrarlar, in-app kaçmış gibi görünür.
+    final keepSent = prevSent.isNotEmpty &&
+        (prevSent == _ymd(today) ||
+            (prevEnd == endYmd &&
+                prevSent.compareTo(reminderDate) >= 0 &&
+                prevSent.compareTo(endYmd) <= 0) ||
+            (prevCycle == cycleKey && prevDate == reminderDate));
+    final sentFor = keepSent ? prevSent : '';
     final prevAutoDate = prev?[FoodReminderFields.autoOrderDate] as String?;
     final prevAutoSent = prev?[FoodReminderFields.autoOrderSentFor] as String?;
     final autoOrderSentFor =
@@ -125,7 +138,7 @@ class FoodReminderSync {
         FoodReminderFields.prefsEnabled: settings.smartFoodReminderEnabled,
         FoodReminderFields.daysBefore: settings.effectiveSmartFoodReminderDays,
         FoodReminderFields.reminderDate: reminderDate,
-        FoodReminderFields.estimatedEndDate: _ymd(end),
+        FoodReminderFields.estimatedEndDate: endYmd,
         FoodReminderFields.remainingDays: estimate.remainingDays,
         FoodReminderFields.petName: estimate.shareLabel,
         FoodReminderFields.foodTitle: estimate.foodTitle,

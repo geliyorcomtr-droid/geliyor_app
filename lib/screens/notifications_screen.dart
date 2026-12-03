@@ -83,7 +83,30 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               ? () => setState(() => _selected = null)
               : () => Navigator.of(context).maybePop(),
           trailing: showingDetail
-              ? null
+              ? GestureDetector(
+                  onTap: () {
+                    final item = _selected;
+                    if (item == null) return;
+                    setState(() => _selected = null);
+                    _store.delete(item.id);
+                  },
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppColors.selected,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: AppColors.border.withValues(alpha: 0.8),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.delete_outline_rounded,
+                      color: AppColors.primary,
+                      size: 18,
+                    ),
+                  ),
+                )
               : GestureDetector(
                   onTap: () {
                     Navigator.of(context).push(
@@ -363,7 +386,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Widget _buildNotificationCard(AppNotification item) {
-    return GestureDetector(
+    return Dismissible(
+      key: ValueKey(item.id),
+      direction: DismissDirection.horizontal,
+      onDismissed: (_) => _store.delete(item.id),
+      background: _deleteSwipeBackground(Alignment.centerLeft),
+      secondaryBackground: _deleteSwipeBackground(Alignment.centerRight),
+      child: GestureDetector(
       onTap: () => _openNotification(item),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
@@ -459,6 +488,23 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ),
           ],
         ),
+      ),
+      ),
+    );
+  }
+
+  Widget _deleteSwipeBackground(Alignment alignment) {
+    return Container(
+      alignment: alignment,
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE11D48),
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: const Icon(
+        Icons.delete_outline_rounded,
+        color: AppColors.surface,
+        size: 22,
       ),
     );
   }

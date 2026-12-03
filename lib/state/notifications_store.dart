@@ -152,6 +152,27 @@ class NotificationsStore extends ChangeNotifier {
         .set({NotificationFields.unread: false}, SetOptions(merge: true));
   }
 
+  Future<void> delete(String id) async {
+    final uid = _uid;
+    final notifId = id.trim();
+    if (uid == null || notifId.isEmpty) return;
+    items = [
+      for (final item in items)
+        if (item.id != notifId) item,
+    ];
+    notifyListeners();
+    try {
+      await FirebaseFirestore.instance
+          .collection(FirestoreCollections.users)
+          .doc(uid)
+          .collection('notifications')
+          .doc(notifId)
+          .delete();
+    } catch (error) {
+      debugPrint('Bildirim silinemedi: $error');
+    }
+  }
+
   Future<void> markAllRead() async {
     final uid = _uid;
     if (uid == null) return;

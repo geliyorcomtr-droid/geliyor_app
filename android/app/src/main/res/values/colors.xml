@@ -2,4 +2,5 @@
 <resources>
     <color name="ic_launcher_background">#1E90FF</color>
     <color name="launch_background">#FBFDFF</color>
+    <color name="geliyor_primary">#1E90FF</color>
 </resources>

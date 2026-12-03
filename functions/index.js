@@ -813,9 +813,110 @@ function readNotifyPrefs(userData) {
   };
 }
 
+/** Sistem tepsisi / kilit ekranı push (FCM). Uygulama içi liste ayrı yazılır. */
+async function sendPushToUser(userId, {title, body, data = {}, excludeDeviceId = ""}) {
+  const snap = await db()
+      .collection("users")
+      .doc(userId)
+      .collection("fcm_tokens")
+      .get();
+  const skipDevice = String(excludeDeviceId || "");
+  const entries = snap.docs
+      .map((doc, index) => ({
+        index,
+        ref: doc.ref,
+        token: String(doc.data()?.token || "").trim(),
+        deviceId: String(doc.data()?.deviceId || ""),
+        platform: String(doc.data()?.platform || ""),
+      }))
+      .filter((item) => item.token)
+      .filter((item) => !skipDevice || item.deviceId !== skipDevice);
+
+  if (!entries.length) {
+    return {attempted: 0, success: 0, failure: 0, codes: []};
+  }
+
+  const payloadData = {};
+  for (const [key, value] of Object.entries(data || {})) {
+    if (value == null) continue;
+    payloadData[String(key)] = String(value);
+  }
+
+  const response = await getMessaging().sendEachForMulticast({
+    tokens: entries.map((item) => item.token),
+    notification: {title: String(title), body: String(body)},
+    data: payloadData,
+    android: {
+      priority: "high",
+      ttl: 3600 * 1000,
+      notification: {
+        channelId: "geliyor_default",
+        priority: "high",
+        defaultSound: true,
+        defaultVibrateTimings: true,
+        visibility: "public",
+        color: "#1E90FF",
+      },
+    },
+    apns: {
+      headers: {
+        "apns-priority": "10",
+        "apns-push-type": "alert",
+        "apns-expiration": String(Math.floor(Date.now() / 1000) + 3600),
+      },
+      payload: {
+        aps: {
+          alert: {title: String(title), body: String(body)},
+          sound: "default",
+          badge: 1,
+          "content-available": 1,
+        },
+      },
+    },
+  });
+
+  const codes = [];
+  let success = 0;
+  let failure = 0;
+  await Promise.all(response.responses.map((item, index) => {
+    if (item.success) {
+      success += 1;
+      return null;
+    }
+    failure += 1;
+    const code = item.error?.code || "unknown";
+    codes.push(code);
+    if (
+      code === "messaging/registration-token-not-registered" ||
+      code === "messaging/invalid-registration-token"
+    ) {
+      return entries[index].ref.delete().catch(() => null);
+    }
+    logger.warn("FCM token send failed", {
+      code,
+      userId,
+      platform: entries[index].platform,
+    });
+    return null;
+  }));
+
+  return {attempted: entries.length, success, failure, codes};
+}
+
 async function notifyUser(
     uid,
-    {title, body, category, data, skipPrefs = false, includeSms = true, excludeDeviceId = ""},
+    {
+      title,
+      body,
+      category,
+      data,
+      skipPrefs = false,
+      includeSms = true,
+      excludeDeviceId = "",
+      forceInApp = false,
+      // Mama/aşı hatırlatması: özellik açıksa kanallar kapalı olsa da dene.
+      forceChannels = false,
+    },
 ) {
   const userId = String(uid || "").trim();
   if (!userId || !title || !body) return false;
@@ -841,9 +942,11 @@ async function notifyUser(
     if (prefKey && prefs.preferences[prefKey] === false) return false;
   }
 
-  const sendInApp = skipPrefs || prefs.inApp;
-  const sendEmail = skipPrefs || prefs.email;
-  const sendSms = includeSms && (skipPrefs || prefs.sms);
+  // forceChannels: uygulama içi + FCM + SMS + (kayıtlıysa) mail.
+  const sendInApp = skipPrefs || forceChannels || forceInApp || prefs.inApp;
+  const sendEmail = skipPrefs || forceChannels || prefs.email;
+  const sendSms = includeSms && (skipPrefs || forceChannels || prefs.sms);
+  let inAppWritten = false;
 
   if (sendInApp) {
     try {
@@ -855,63 +958,35 @@ async function notifyUser(
         createdAt: FieldValue.serverTimestamp(),
         data: extra,
       });
-      logger.info("in-app notification written", {userId, title});
+      inAppWritten = true;
+      logger.info("in-app notification written", {userId, title, forceInApp});
     } catch (error) {
-      logger.error("in-app notification write failed", {userId, error});
+      logger.error("in-app notification write failed", {userId, error: String(error)});
     }
 
     try {
-      const snap = await db()
-          .collection("users")
-          .doc(userId)
-          .collection("fcm_tokens")
-          .get();
-      const skipDevice = String(excludeDeviceId || "");
-      const entries = snap.docs
-          .map((doc, index) => ({
-            index,
-            token: doc.data()?.token,
-            deviceId: String(doc.data()?.deviceId || ""),
-          }))
-          .filter((item) => item.token)
-          .filter((item) => !skipDevice || item.deviceId !== skipDevice);
-      if (entries.length) {
-        const response = await getMessaging().sendEachForMulticast({
-          tokens: entries.map((item) => item.token),
-          notification: {title, body},
-          data: payloadData,
-          android: {
-            priority: "high",
-            notification: {channelId: "geliyor_default"},
-          },
-          apns: {
-            headers: {
-              "apns-priority": "10",
-              "apns-push-type": "alert",
-            },
-            payload: {
-              aps: {
-                sound: "default",
-                badge: 1,
-              },
-            },
-          },
+      const fcmResult = await sendPushToUser(userId, {
+        title,
+        body,
+        data: payloadData,
+        excludeDeviceId,
+      });
+      if (fcmResult.attempted > 0) {
+        logger.info("FCM push result", {
+          userId,
+          attempted: fcmResult.attempted,
+          success: fcmResult.success,
+          failure: fcmResult.failure,
+          codes: fcmResult.codes,
         });
-        await Promise.all(response.responses.map((item, index) => {
-          if (item.success) return null;
-          const code = item.error?.code || "";
-          if (
-            code === "messaging/registration-token-not-registered" ||
-            code === "messaging/invalid-registration-token"
-          ) {
-            return snap.docs[entries[index].index].ref.delete().catch(() => null);
-          }
-          logger.warn("FCM send failed", {code, userId});
-          return null;
-        }));
+      } else {
+        logger.warn("FCM push skipped: no tokens", {userId});
       }
     } catch (error) {
-      logger.error("FCM send failed", {userId, error});
+      logger.error("FCM send failed", {
+        userId,
+        error: String(error && error.message || error),
+      });
     }
   }
 
@@ -1910,8 +1985,9 @@ exports.checkFoodReminders = onSchedule(
 
       let sent = 0;
       for (const doc of byId.values()) {
+        try {
         const data = doc.data() || {};
-        let food = data.food_reminder || {};
+        let food = {...(data.food_reminder || {})};
         const calendar = data.health_calendar || {};
         const ns = data.notification_settings || {};
         const prefs = readNotifyPrefs(data);
@@ -1929,7 +2005,20 @@ exports.checkFoodReminders = onSchedule(
             ? ymdAddDays(endDate, -daysBefore)
             : "";
           const isEndDay = endDate === today;
-          const isReminderDay = reminderDate === today && reminderDate <= endDate;
+          // Tam gün kaçtıysa (uygulama kapalı / sync gecikti) bir kez yakala.
+          const alreadySentThisWindow = Boolean(
+              food.sentFor &&
+              /^\d{4}-\d{2}-\d{2}$/.test(String(food.sentFor)) &&
+              String(food.sentFor) >= reminderDate &&
+              String(food.sentFor) <= endDate,
+          );
+          const isReminderDay = Boolean(
+              reminderDate &&
+              reminderDate <= endDate &&
+              today >= reminderDate &&
+              today <= endDate &&
+              !alreadySentThisWindow,
+          );
           if (
             foodAllowed &&
             /^\d{4}-\d{2}-\d{2}$/.test(endDate) &&
@@ -1964,19 +2053,28 @@ exports.checkFoodReminders = onSchedule(
                 reminderDate: today,
               });
             }
+            // Önce sentFor kilitle: bir sonraki saatlik koşu / client sync çift SMS atmasın.
+            // Sadece skaler alan yaz: bozuk iç içe dizi alanları merge'i düşürmesin.
+            await doc.ref.set({
+              food_reminder: {
+                sentFor: today,
+                remainingDays: remaining,
+              },
+            }, {merge: true});
+            food.sentFor = today;
+            food.remainingDays = remaining;
             const ok = await notifyUser(doc.id, {
               title: "Mama hatırlatması",
               body,
               category: "reminder",
               data: notifyData,
+              forceInApp: true,
+              forceChannels: true,
             });
             if (ok) {
-              food.sentFor = today;
-              food.remainingDays = remaining;
-              await doc.ref.set({
-                food_reminder: food,
-              }, {merge: true});
               sent += 1;
+            } else {
+              logger.warn("Food reminder notify returned false", {uid: doc.id});
             }
           }
         }
@@ -1996,11 +2094,13 @@ exports.checkFoodReminders = onSchedule(
               `yenileyebilirsiniz.`,
             category: "order",
             data: {type: "auto_order_reminder"},
+            forceInApp: true,
+            forceChannels: true,
           });
           if (ok) {
             food.autoOrderSentFor = today;
             await doc.ref.set({
-              food_reminder: food,
+              food_reminder: {autoOrderSentFor: today},
             }, {merge: true});
             sent += 1;
           }
@@ -2014,7 +2114,21 @@ exports.checkFoodReminders = onSchedule(
           prefs.preferences.petWorld !== false &&
           prefs.preferences.reminders !== false;
         if (healthAllowed && hour >= timeHour) {
-          const items = Array.isArray(calendar.items) ? [...calendar.items] : [];
+          const rawItems = Array.isArray(calendar.items) ? calendar.items : [];
+          // Firestore iç içe dizi kabul etmez; item alanlarını skaler/map ile sınırla.
+          const items = rawItems.map((raw) => {
+            const item = raw && typeof raw === "object" && !Array.isArray(raw) ?
+              raw :
+              {};
+            const clean = {};
+            for (const [key, value] of Object.entries(item)) {
+              if (Array.isArray(value) && value.some((v) => Array.isArray(v))) {
+                continue;
+              }
+              clean[key] = value;
+            }
+            return clean;
+          });
           let changed = false;
           for (let i = 0; i < items.length; i++) {
             const item = items[i] || {};
@@ -2023,10 +2137,21 @@ exports.checkFoodReminders = onSchedule(
             const reminder = String(item.reminderDate || "");
             if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || due < today) continue;
             const isDueDay = due === today;
-            const isReminderDay = /^\d{4}-\d{2}-\d{2}$/.test(reminder) &&
+            const reminderValid = /^\d{4}-\d{2}-\d{2}$/.test(reminder) &&
               reminder !== "9999-12-31" &&
-              reminder === today &&
               reminder <= due;
+            // Mama hatırlatması gibi: tam gün kaçtıysa pencerede bir kez yakala.
+            const alreadySentThisWindow = Boolean(
+                item.sentFor &&
+                /^\d{4}-\d{2}-\d{2}$/.test(String(item.sentFor)) &&
+                reminderValid &&
+                String(item.sentFor) >= reminder &&
+                String(item.sentFor) <= due,
+            );
+            const isReminderDay = reminderValid &&
+              today >= reminder &&
+              today <= due &&
+              !alreadySentThisWindow;
             if (!isDueDay && !isReminderDay) continue;
             if (item.sentFor === today) continue;
             const title = String(item.title || "Sağlık kaydı").trim() || "Sağlık kaydı";
@@ -2034,6 +2159,16 @@ exports.checkFoodReminders = onSchedule(
             const body = isDueDay
               ? `${petName} için ${title} bugün. Aşı ve kontrol günü.`
               : `${petName} için ${title} hatırlatması. İşlem gününe ${daysLeft} gün var.`;
+            items[i] = {...item, sentFor: today};
+            changed = true;
+            // Kilidi hemen yaz; ardından bildir (çift SMS/mail engeli).
+            await doc.ref.set({
+              health_calendar: {
+                enabled: calendar.enabled === true,
+                timeHour: Number(calendar.timeHour || 20),
+                items,
+              },
+            }, {merge: true});
             const ok = await notifyUser(doc.id, {
               title: "Sağlık hatırlatması",
               body,
@@ -2043,17 +2178,33 @@ exports.checkFoodReminders = onSchedule(
                 procedure: title,
                 nextDueDate: due,
               },
+              forceInApp: true,
+              forceChannels: true,
             });
-            if (!ok) continue;
-            items[i] = {...item, sentFor: today};
-            changed = true;
+            if (!ok) {
+              logger.warn("Health reminder notify returned false", {
+                uid: doc.id,
+                title,
+              });
+              continue;
+            }
             sent += 1;
           }
           if (changed) {
             await doc.ref.set({
-              health_calendar: {...calendar, items},
+              health_calendar: {
+                enabled: calendar.enabled === true,
+                timeHour: Number(calendar.timeHour || 20),
+                items,
+              },
             }, {merge: true});
           }
+        }
+        } catch (userErr) {
+          logger.error("Reminder user failed", {
+            uid: doc.id,
+            error: String(userErr && userErr.message || userErr),
+          });
         }
       }
       logger.info("Reminders processed", {
@@ -2073,6 +2224,7 @@ async function assertAdmin(uid) {
     throw new HttpsError("permission-denied", "Bu islem icin yetkiniz yok.");
   }
 }
+
 
 exports.birfaturaApi = onRequest({
   region: "europe-west1",
